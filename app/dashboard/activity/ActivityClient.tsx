@@ -7,6 +7,7 @@ import { Avatar, Badge, Button, Card, Chips, EmptyState, ErrorState, ListSkeleto
 import { api, useApi } from "@/app/lib/api";
 import { fmtDate, fmtTime, inr, rangeQuery } from "@/app/lib/format";
 import { ROLE_LABEL, type Role } from "@/app/lib/roles";
+import { deviceName } from "@/app/lib/device";
 
 type Entry = {
   _id: string;
@@ -91,6 +92,8 @@ function describe(e: Entry): string {
       return `Updated ${r.name || "a team member"}${d.password ? " (reset password)" : ""}${d.role ? ` · role ${ROLE_LABEL[d.role as Role] || d.role}` : ""}${d.status ? ` · ${d.status}` : ""}`;
     case "DELETE /api/users/:id":
       return "Removed a team member";
+    case "DELETE /api/auth/sessions":
+      return d.others ? "Signed out all other devices" : "Signed out one device";
     case "PUT /api/profile":
       return d.newPassword ? "Changed own password" : "Updated own profile";
     case "PUT /api/permissions":
@@ -130,13 +133,6 @@ function describe(e: Entry): string {
     default:
       return `${e.method} ${e.path}`;
   }
-}
-
-function deviceName(ua?: string) {
-  if (!ua) return "";
-  const os = /Android/i.test(ua) ? "Android" : /iPhone|iPad/i.test(ua) ? "iPhone" : /Windows/i.test(ua) ? "Windows" : /Mac OS/i.test(ua) ? "Mac" : /Linux/i.test(ua) ? "Linux" : "";
-  const browser = /Edg\//.test(ua) ? "Edge" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : /Firefox\//.test(ua) ? "Firefox" : "";
-  return [os, browser].filter(Boolean).join(" · ") || ua.slice(0, 40);
 }
 
 export default function ActivityClient() {

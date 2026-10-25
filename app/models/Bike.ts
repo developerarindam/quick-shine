@@ -26,5 +26,6 @@ const BikeSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+BikeSchema.index({ bikeNumber: 1 });
 
 export default mongoose.models.Bike || mongoose.model("Bike", BikeSchema);

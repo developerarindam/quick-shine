@@ -7,14 +7,32 @@ type ApiOptions = {
   body?: unknown;
 };
 
-/** fetch() wrapper: JSON in/out, throws with the server's message, bounces to /login on 401. */
+// One refresh at a time: requests that hit an expired access token together all wait for it.
+let refreshing: Promise<boolean> | null = null;
+
+/** Gets a new access token with the refresh cookie. False when the device has to sign in again. */
+export function refreshAccess(): Promise<boolean> {
+  refreshing ||= fetch("/api/auth/refresh", { method: "POST", cache: "no-store" })
+    .then((r) => r.ok)
+    .catch(() => false)
+    .finally(() => setTimeout(() => (refreshing = null), 0));
+  return refreshing;
+}
+
+/**
+ * fetch() wrapper: JSON in/out, throws with the server's message. When the access token
+ * has expired it refreshes once and retries; if that fails it bounces to /login.
+ */
 export async function api<T = unknown>(url: string, opts: ApiOptions = {}): Promise<T> {
-  const res = await fetch(url, {
-    method: opts.method || "GET",
-    headers: opts.body !== undefined ? { "Content-Type": "application/json" } : undefined,
-    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-    cache: "no-store",
-  });
+  const send = () =>
+    fetch(url, {
+      method: opts.method || "GET",
+      headers: opts.body !== undefined ? { "Content-Type": "application/json" } : undefined,
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      cache: "no-store",
+    });
+  let res = await send();
+  if (res.status === 401 && typeof window !== "undefined" && (await refreshAccess())) res = await send();
 
   let json: { success?: boolean; message?: string; data?: T } = {};
   try {

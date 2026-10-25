@@ -1,45 +1,12 @@
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { NextResponse, after } from "next/server";
-import jwt from "jsonwebtoken";
 import dbConnect from "@/app/lib/dbConnect";
 import User from "@/app/models/User";
 import { allowed, resolvePerms, type PermKey, type Role, type SessionUser } from "@/app/lib/roles";
 import { getPermMatrix } from "@/app/lib/permissions";
 import { logActivity } from "@/app/lib/activity";
-
-const JWT_SECRET = process.env.JWT_SECRET as string;
-const JWT_ALGORITHM = "HS256" as const;
-export const SESSION_DAYS = 7;
-
-/** Signs a session token. `v` must match the user's tokenVersion for the token to stay valid. */
-export function signSession(user: { _id: unknown; role: string; tokenVersion?: number }) {
-  return jwt.sign({ id: String(user._id), role: user.role, v: user.tokenVersion || 0 }, JWT_SECRET, {
-    algorithm: JWT_ALGORITHM,
-    expiresIn: `${SESSION_DAYS}d`,
-  });
-}
-
-export function verifySession(token: string): { id?: string; v?: number } | null {
-  try {
-    return jwt.verify(token, JWT_SECRET, { algorithms: [JWT_ALGORITHM] }) as { id?: string; v?: number };
-  } catch {
-    return null;
-  }
-}
-
-/** Sets the httpOnly session cookie on a response. */
-export function setSessionCookie(res: NextResponse, token: string) {
-  res.cookies.set("token", token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    // lax so links opened from WhatsApp/SMS keep the session
-    sameSite: "lax",
-    path: "/",
-    maxAge: SESSION_DAYS * 24 * 60 * 60,
-  });
-  return res;
-}
+import { ACCESS_COOKIE, sessionActive, verifyAccess } from "@/app/lib/session";
 
 // Short-lived per-instance cache so each API call doesn't wait on a user lookup first.
 // Role / status changes take effect within SESSION_TTL_MS (and immediately on the instance
@@ -58,16 +25,19 @@ export function clearSessionCache() {
 async function readToken(): Promise<string | null> {
   const auth = (await headers()).get("authorization");
   if (auth?.startsWith("Bearer ")) return auth.slice(7).trim() || null;
-  return (await cookies()).get("token")?.value || null;
+  return (await cookies()).get(ACCESS_COOKIE)?.value || null;
 }
 
-/** Reads the session token and loads the (active) user from the database. */
+/**
+ * Reads the access token and loads the (active) user from the database. The device's
+ * session must still be signed in — older tokens without one are no longer accepted.
+ */
 export async function getSessionUser(): Promise<SessionUser | null> {
   const token = await readToken();
   if (!token) return null;
 
-  const decoded = verifySession(token);
-  if (!decoded?.id) return null;
+  const decoded = verifyAccess(token);
+  if (!decoded?.id || !decoded.sid) return null;
 
   const hit = sessionCache.get(token);
   if (hit && hit.expires > Date.now()) return hit.user;
@@ -75,7 +45,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   await dbConnect();
   const user = await User.findById(decoded.id).lean();
   // tokenVersion moves on when the password / role changes or the account is disabled
-  if (!user || user.status !== "Active" || (user.tokenVersion || 0) !== (decoded.v || 0)) {
+  if (!user || user.status !== "Active" || (user.tokenVersion || 0) !== (decoded.v || 0) || !(await sessionActive(decoded.sid))) {
     sessionCache.delete(token);
     return null;
   }
@@ -87,6 +57,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     phone: user.phone,
     role: user.role,
     perms: resolvePerms(user.role, await getPermMatrix()),
+    sid: decoded.sid,
   };
   if (sessionCache.size > 500) sessionCache.clear();
   sessionCache.set(token, { user: session, expires: Date.now() + SESSION_TTL_MS });
@@ -131,7 +102,16 @@ export function withAuth<C = unknown>(access: Role[] | PermKey | null, handler: 
         if (!changes) return res;
         const copy = res.clone();
         after(async () =>
-          logActivity({ user, method: req.method, path: new URL(req.url).pathname, status: res.status, detail: body, responseBody: await copy.text(), req })
+          logActivity({
+            user,
+            method: req.method,
+            path: new URL(req.url).pathname,
+            status: res.status,
+            // no body (e.g. DELETE ?id=…) → keep the query instead
+            detail: body || Object.fromEntries(new URL(req.url).searchParams),
+            responseBody: await copy.text(),
+            req,
+          })
         );
         return res;
       };

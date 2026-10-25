@@ -1,5 +1,7 @@
 import User from "@/app/models/User";
-import { clearSessionCache, fail, ok, setSessionCookie, signSession, withAuth } from "@/app/lib/auth";
+import AuthSession from "@/app/models/AuthSession";
+import { clearSessionCache, fail, ok, withAuth } from "@/app/lib/auth";
+import { revokeOtherSessions, setAuthCookies, signAccess } from "@/app/lib/session";
 
 // Update own name/phone, and optionally change password (requires the current one).
 // A new password signs out every other device; this one gets a fresh session.
@@ -24,7 +26,16 @@ export const PUT = withAuth(null, async (req, _ctx, session) => {
   }
 
   await user.save();
+  const profile = { id: String(user._id), name: user.name, email: user.email, phone: user.phone, role: user.role };
+  if (!newPassword || !session.sid) {
+    clearSessionCache();
+    return ok(profile);
+  }
+
+  // new password: every other device is signed out; this one carries on with the new token version
+  await revokeOtherSessions(String(user._id), session.sid, "password changed");
+  await AuthSession.updateOne({ _id: session.sid }, { $set: { tokenVersion: user.tokenVersion } });
   clearSessionCache();
-  const res = ok({ id: String(user._id), name: user.name, email: user.email, phone: user.phone, role: user.role });
-  return newPassword ? setSessionCookie(res, signSession(user)) : res;
+  const accessToken = signAccess(user, session.sid);
+  return setAuthCookies(ok(profile, { accessToken }), { accessToken });
 });

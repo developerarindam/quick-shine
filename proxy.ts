@@ -2,11 +2,11 @@ import { NextResponse } from "next/server";
 import { NextRequest } from "next/server";
 import jwt from "jsonwebtoken";
 
-// 🔐 Token validation
+// 🔐 Access token validation (must belong to a signed-in device — older tokens don't count)
 function isValidToken(token: string): boolean {
   try {
-    jwt.verify(token, process.env.JWT_SECRET as string, { algorithms: ["HS256"] });
-    return true;
+    const decoded = jwt.verify(token, process.env.JWT_SECRET as string, { algorithms: ["HS256"] }) as { sid?: string };
+    return !!decoded.sid;
   } catch {
     return false;
   }
@@ -14,12 +14,20 @@ function isValidToken(token: string): boolean {
 
 export function proxy(req: NextRequest) {
   const token = req.cookies.get("token")?.value;
-  const { pathname } = req.nextUrl;
+  const refresh = req.cookies.get("rt")?.value;
+  const { pathname, search } = req.nextUrl;
 
   const isAuthPage = pathname.startsWith("/login");
   const isProtectedRoute = pathname.startsWith("/dashboard");
 
   const isAuthenticated = token && isValidToken(token);
+
+  // Access token expired (15 min) but the device is still signed in → get a new one and come back
+  if (!isAuthenticated && refresh && (isProtectedRoute || isAuthPage)) {
+    const url = new URL("/api/auth/refresh", req.url);
+    url.searchParams.set("next", isAuthPage ? "/dashboard" : pathname + search);
+    return NextResponse.redirect(url);
+  }
 
   // 🔒 Block login if already logged in
   if (isAuthenticated && isAuthPage) {

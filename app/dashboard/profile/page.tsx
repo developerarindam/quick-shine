@@ -6,6 +6,7 @@ import { useSession } from "@/app/components/AppShell";
 import { useToast } from "@/app/components/overlays";
 import { Avatar, Badge, Button, Card, Field, Input, Page, SectionTitle } from "@/app/components/ui";
 import { api } from "@/app/lib/api";
+import Devices from "@/app/components/Devices";
 import { ROLE_DESCRIPTION, ROLE_LABEL } from "@/app/lib/roles";
 
 export default function ProfilePage() {
@@ -16,6 +17,8 @@ export default function ProfilePage() {
   const [profile, setProfile] = useState({ name: user.name, phone: user.phone || "" });
   const [pw, setPw] = useState({ currentPassword: "", newPassword: "", confirm: "" });
   const [saving, setSaving] = useState<"" | "profile" | "password">("");
+  // remount the device list after a password change (other devices were signed out)
+  const [devicesKey, setDevicesKey] = useState(0);
 
   const saveProfile = async () => {
     setSaving("profile");
@@ -35,7 +38,8 @@ export default function ProfilePage() {
     setSaving("password");
     try {
       await api("/api/profile", { method: "PUT", body: { currentPassword: pw.currentPassword, newPassword: pw.newPassword } });
-      toast("Password changed");
+      toast("Password changed — other devices were signed out");
+      setDevicesKey((k) => k + 1);
       setPw({ currentPassword: "", newPassword: "", confirm: "" });
     } catch (e) {
       toast((e as Error).message, "error");
@@ -90,6 +94,8 @@ export default function ProfilePage() {
           Change password
         </Button>
       </Card>
+
+      <Devices key={devicesKey} />
     </Page>
   );
 }

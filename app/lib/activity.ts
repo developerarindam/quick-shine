@@ -12,7 +12,7 @@ export function areaOf(path: string) {
   if (path.startsWith("/api/users") || path.startsWith("/api/profile") || path.startsWith("/api/permissions")) return "team";
   if (path.startsWith("/api/inventory") || path.startsWith("/api/services")) return "stock";
   if (path.startsWith("/api/attendance")) return "attendance";
-  if (path.startsWith("/api/login") || path.startsWith("/api/logout")) return "signin";
+  if (path.startsWith("/api/login") || path.startsWith("/api/logout") || path.startsWith("/api/auth")) return "signin";
   return "settings";
 }
 

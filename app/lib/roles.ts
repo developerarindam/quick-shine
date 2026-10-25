@@ -65,6 +65,8 @@ export type SessionUser = {
   phone?: string;
   role: Role;
   perms: Perms;
+  /** this device's sign-in session */
+  sid?: string;
 };
 
 /** Whether this signed-in person has a permission (Super Admin: always). */

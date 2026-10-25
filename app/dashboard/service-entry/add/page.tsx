@@ -35,6 +35,9 @@ const CATEGORY_LABEL: Record<Service["category"], string> = {
 
 const compact = (s?: string) => (s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 
+// suggestions (and the new-customer form) appear only after this many letters / digits
+const MIN_SEARCH = 6;
+
 // basePrice / comboPrice come from the services list; `edited` = price typed by hand (never auto-changed)
 type Line = { serviceId: string; name: string; price: string; basePrice: number; comboPrice?: number; edited?: boolean };
 
@@ -63,7 +66,6 @@ function NewJobForm() {
   const toast = useToast();
   const lowStock = useLowStock();
 
-  const bikes = useApi<Bike[]>("/api/bikes");
   const services = useApi<Service[]>("/api/services");
   const team = useApi<TeamMember[]>("/api/users?lite=1");
 
@@ -100,33 +102,43 @@ function NewJobForm() {
   const [showNotes, setShowNotes] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  // Pre-select a bike when coming from the bike's page (?bike=<id>)
+  // Pre-select a bike when coming from the bike's page (?bike=<id>) — loads just that bike
   const preselect = params.get("bike");
   useEffect(() => {
-    if (!preselect || !bikes.data || bike) return;
-    const found = bikes.data.find((b) => b._id === preselect);
-    if (found) setBike(found);
-  }, [preselect, bikes.data, bike]);
+    if (!preselect) return;
+    let live = true;
+    api<{ bike: Bike; jobs: unknown[] }>(`/api/bikes/${preselect}`)
+      .then((r) => live && setBike((cur) => cur || { ...r.bike, visits: r.jobs.length }))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [preselect]);
 
+  // No bikes are loaded up front: once MIN_SEARCH letters / digits are typed, the server
+  // looks the number up (after a short pause in typing) and returns the matching bike(s).
   const q = compact(bikeQuery);
-  const suggestions = useMemo(() => {
-    if (!bikes.data) return [];
-    const raw = bikeQuery.trim().toLowerCase();
-    if (!raw) return bikes.data.slice(0, 6); // most recent visitors
-    const digits = raw.replace(/\D/g, "");
-    return bikes.data
-      .filter(
-        (b) =>
-          (q && compact(b.bikeNumber).includes(q)) ||
-          (digits.length >= 4 && b.phone?.replace(/\D/g, "").includes(digits)) ||
-          b.ownerName?.toLowerCase().includes(raw)
-      )
-      .sort((a, b) => Number(compact(b.bikeNumber).startsWith(q)) - Number(compact(a.bikeNumber).startsWith(q)))
-      .slice(0, 6);
-  }, [bikes.data, bikeQuery, q]);
-
-  const exactMatch = bikes.data?.find((b) => compact(b.bikeNumber) === q);
-  const isNewBike = !bike && q.length >= 4 && !exactMatch;
+  const [search, setSearch] = useState<{ q: string; results?: Bike[]; failed?: boolean }>({ q: "" });
+  useEffect(() => {
+    if (q.length < MIN_SEARCH) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      api<Bike[]>(`/api/bikes/search?vehicleNo=${encodeURIComponent(q)}`)
+        .then((results) => live && setSearch({ q, results }))
+        .catch(() => live && setSearch({ q, failed: true }));
+    }, 300);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [q]);
+  // only use an answer that belongs to what's typed now
+  const current = q.length >= MIN_SEARCH && search.q === q ? search : null;
+  const searching = q.length >= MIN_SEARCH && !current;
+  const suggestions = current?.results || [];
+  const exactMatch = suggestions.find((b) => compact(b.bikeNumber) === q);
+  // nothing found for this number → new customer
+  const isNewBike = !bike && !!current && suggestions.length === 0;
 
   const selectBike = (b: Bike) => {
     setBike(b);
@@ -247,7 +259,8 @@ function NewJobForm() {
                     {bike.lastVisit && `, last ${fmtDate(bike.lastVisit)}`}
                   </span>
                 ) : (
-                  <span>First visit</span>
+                  // the number search doesn't count visits, so only say "first" when we know
+                  bike.visits === 0 && <span>First visit</span>
                 )}
               </p>
             </div>
@@ -277,7 +290,7 @@ function NewJobForm() {
             />
             <p className="mt-2 text-xs text-slate-500">You can also search by owner name or phone.</p>
 
-            {bikes.loading && !bikes.data ? (
+            {searching ? (
               <div className="mt-3 space-y-2">
                 <Skeleton className="h-12" />
                 <Skeleton className="h-12" />
@@ -286,7 +299,7 @@ function NewJobForm() {
               suggestions.length > 0 && (
                 <div className="mt-3">
                   <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-400">
-                    {bikeQuery ? "Matching bikes" : "Recent visitors"}
+                    Matching bikes
                   </p>
                   <div className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-100">
                     {suggestions.map((b) => (

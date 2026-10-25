@@ -2,7 +2,8 @@ import { NextResponse, after } from "next/server";
 import dbConnect from "@/app/lib/dbConnect";
 import User from "@/app/models/User";
 import LoginAttempt from "@/app/models/LoginAttempt";
-import { errorResponse, fail, setSessionCookie, signSession } from "@/app/lib/auth";
+import { errorResponse, fail } from "@/app/lib/auth";
+import { ACCESS_MINUTES, setAuthCookies, startSession } from "@/app/lib/session";
 import { logActivity } from "@/app/lib/activity";
 import type { Role } from "@/app/lib/roles";
 
@@ -29,9 +30,10 @@ async function recordFailure(ids: string[]) {
 }
 
 /**
- * { email, password }                → sets the session cookie (web)
- * { email, password, client: "app" } → also returns the token, for a mobile app to send as
- *                                      `Authorization: Bearer <token>`
+ * { email, password }                → signs this device in: access + refresh cookies (web)
+ * { email, password, client: "app" } → also returns { accessToken, refreshToken } for a mobile app:
+ *     send `Authorization: Bearer <accessToken>`; when it expires (15 min) POST /api/auth/refresh
+ *     with { refreshToken } to get a new pair.
  */
 export async function POST(req: Request) {
   try {
@@ -79,12 +81,17 @@ export async function POST(req: Request) {
 
     await LoginAttempt.deleteOne({ _id: keys[0].id });
     note(200, "login", user);
-    const token = signSession(user);
+    const app = client === "app";
+    const tokens = await startSession(user, req, app ? "app" : "web");
     const response = NextResponse.json(
-      { success: true, message: "Login successful", ...(client === "app" ? { token } : {}) },
+      {
+        success: true,
+        message: "Login successful",
+        ...(app ? { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, expiresIn: ACCESS_MINUTES * 60 } : {}),
+      },
       { status: 200 }
     );
-    return setSessionCookie(response, token);
+    return setAuthCookies(response, tokens);
   } catch (err) {
     return errorResponse(err);
   }
