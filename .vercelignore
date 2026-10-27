@@ -1,0 +1,4 @@
+# never upload local data backups (customer data) or secrets
+/.backups
+.env*
+/tests

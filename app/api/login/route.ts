@@ -1,39 +1,25 @@
 import { NextResponse, after } from "next/server";
 import dbConnect from "@/app/lib/dbConnect";
 import User from "@/app/models/User";
-import LoginAttempt from "@/app/models/LoginAttempt";
 import { errorResponse, fail } from "@/app/lib/auth";
+import { clearFailures, clientIp, lockedFor, recordFailure } from "@/app/lib/loginLimit";
+import { requiredRoles, signChallenge } from "@/app/lib/twoFactor";
 import { ACCESS_MINUTES, setAuthCookies, startSession } from "@/app/lib/session";
 import { logActivity } from "@/app/lib/activity";
 import type { Role } from "@/app/lib/roles";
 
 // Wrong passwords allowed per window before that email (or device IP) is locked out for a while
-const WINDOW_MS = 15 * 60 * 1000;
 const MAX_PER_EMAIL = 5;
 const MAX_PER_IP = 20;
-
-function clientIp(req: Request) {
-  return (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || req.headers.get("x-real-ip") || "unknown";
-}
-
-async function lockedFor(keys: { id: string; max: number }[]) {
-  const docs = await LoginAttempt.find({ _id: { $in: keys.map((k) => k.id) } }).lean<{ _id: string; count: number; expiresAt: Date }[]>();
-  const hit = docs.find((d) => d.count >= (keys.find((k) => k.id === d._id)?.max ?? Infinity) && d.expiresAt > new Date());
-  return hit ? Math.max(1, Math.ceil((hit.expiresAt.getTime() - Date.now()) / 60_000)) : 0;
-}
-
-async function recordFailure(ids: string[]) {
-  const expiresAt = new Date(Date.now() + WINDOW_MS);
-  await Promise.all(
-    ids.map((id) => LoginAttempt.updateOne({ _id: id }, { $inc: { count: 1 }, $setOnInsert: { expiresAt } }, { upsert: true }))
-  );
-}
 
 /**
  * { email, password }                → signs this device in: access + refresh cookies (web)
  * { email, password, client: "app" } → also returns { accessToken, refreshToken } for a mobile app:
  *     send `Authorization: Bearer <accessToken>`; when it expires (15 min) POST /api/auth/refresh
  *     with { refreshToken } to get a new pair.
+ *
+ * With two-step sign-in the password alone doesn't sign in: the answer is
+ * { twoFactor: "verify" | "setup", challenge } and the code goes to POST /api/login/2fa.
  */
 export async function POST(req: Request) {
   try {
@@ -79,9 +65,18 @@ export async function POST(req: Request) {
       return fail("Your account is disabled. Contact the studio owner.", 403);
     }
 
-    await LoginAttempt.deleteOne({ _id: keys[0].id });
-    note(200, "login", user);
+    await clearFailures(keys[0].id);
     const app = client === "app";
+
+    // Two-step sign-in: switched on for this account, or required for the role but not set up yet
+    const mustSetUp = !user.twoFactorEnabled && (await requiredRoles()).includes(user.role);
+    if (user.twoFactorEnabled || mustSetUp) {
+      const mode = user.twoFactorEnabled ? "verify" : "setup";
+      const challenge = signChallenge({ id: String(user._id), v: user.tokenVersion || 0, client: app ? "app" : "web", mode });
+      return NextResponse.json({ success: true, twoFactor: mode, challenge });
+    }
+
+    note(200, "login", user);
     const tokens = await startSession(user, req, app ? "app" : "web");
     const response = NextResponse.json(
       {

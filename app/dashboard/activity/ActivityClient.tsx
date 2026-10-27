@@ -55,6 +55,28 @@ function describe(e: Entry): string {
           e.action || "login"
         ] || "Sign-in"
       ) + (d.client === "app" ? " (app)" : "");
+    case "LOGIN /api/login/2fa":
+      return (
+        {
+          login_2fa: "Signed in (password + authenticator code)",
+          login_backup_code: "Signed in with a backup code",
+          login_2fa_setup: "Set up two-step sign-in and signed in",
+          "2fa_failed": "Wrong two-step code",
+          "2fa_locked": "Blocked — too many wrong two-step codes",
+        }[e.action || ""] || "Two-step sign-in"
+      ) + (d.client === "app" ? " (app)" : "");
+    case "POST /api/auth/2fa":
+      return (
+        { setup: "Started setting up two-step sign-in", enable: "Turned on two-step sign-in", backup: "Made new backup codes", disable: "Turned off two-step sign-in" }[
+          String(d.action)
+        ] || "Two-step sign-in"
+      );
+    case "PUT /api/auth/2fa/policy": {
+      const roles = Array.isArray(d.roles) ? (d.roles as Role[]).map((r) => ROLE_LABEL[r] || r) : [];
+      return roles.length ? `Two-step sign-in now required for ${roles.join(", ")}` : "Two-step sign-in no longer required for anyone";
+    }
+    case "DELETE /api/users/:id/two-factor":
+      return `Reset two-step sign-in for ${r.name || "a team member"}`;
     case "LOGOUT /api/logout":
       return "Signed out";
     case "POST /api/service-entry":

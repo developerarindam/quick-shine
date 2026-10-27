@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "deploy": "vercel --prod"
   },
   "dependencies": {
     "@vercel/functions": "^3.4.3",
@@ -19,6 +20,7 @@
     "mongodb": "^7.0.0",
     "mongoose": "^9.1.6",
     "next": "16.4.2",
+    "qrcode": "1.5.4",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "read-excel-file": "^9.3.12",
@@ -28,6 +30,7 @@
     "@tailwindcss/postcss": "^4",
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^20",
+    "@types/qrcode": "1.5.5",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",

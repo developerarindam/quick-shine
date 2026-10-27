@@ -57,3 +57,33 @@ input[type="number"] {
     background: #fff;
   }
 }
+
+/* ── Sign-in screens ── */
+/* foam bubbles drifting up and down */
+@keyframes auth-bubble {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-18px) scale(1.04); }
+}
+.auth-bubble { animation: auth-bubble 12s ease-in-out infinite; }
+/* the rotating welcome message fades in */
+@keyframes auth-slide-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.auth-slide { animation: auth-slide-in 0.5s ease-out both; }
+@media (prefers-reduced-motion: reduce) {
+  .auth-bubble, .auth-slide { animation: none; }
+}
+/* form side: clean underline inputs (the code / backup-code boxes keep theirs) */
+.auth-form input:not([type="checkbox"]):not([inputmode="numeric"]) {
+  border-width: 0 0 1.5px;
+  border-radius: 0;
+  background-color: transparent;
+  padding-left: 2rem;
+}
+.auth-form input:not([type="checkbox"]):not([inputmode="numeric"]):focus {
+  border-color: var(--color-brand-600);
+  box-shadow: none;
+}
+.auth-form .pointer-events-none.absolute.left-3\.5 { left: 0.25rem; }
+

@@ -1,11 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { RotateCcw, ShieldCheck } from "lucide-react";
+import { KeyRound, RotateCcw, ShieldCheck } from "lucide-react";
+import { useSession } from "@/app/components/AppShell";
 import { useConfirm, useToast } from "@/app/components/overlays";
-import { Button, Card, ErrorState, ListSkeleton, Page, Switch, cn } from "@/app/components/ui";
+import { Avatar, Badge, Button, Card, ErrorState, ListSkeleton, Page, SectionTitle, Switch, cn } from "@/app/components/ui";
 import { api, useApi } from "@/app/lib/api";
-import { PERMISSIONS, ROLE_LABEL, type PermKey, type PermMatrix, type PermRole } from "@/app/lib/roles";
+import { PERMISSIONS, ROLES as ALL_ROLES, ROLE_LABEL, type PermKey, type PermMatrix, type PermRole, type Role } from "@/app/lib/roles";
 
 type Data = { matrix: PermMatrix; defaults: PermMatrix };
 const ROLES: PermRole[] = ["MANAGER", "USER"];
@@ -96,6 +97,103 @@ export default function PermissionsClient() {
           ))}
         </Card>
       )}
+
+      <TwoStepPolicy />
     </Page>
+  );
+}
+
+/* ───────────── Two-step sign-in: who must use it, who has it, reset ───────────── */
+
+type Policy = { roles: Role[]; people: { _id: string; name: string; role: Role; enabled: boolean }[] };
+
+function TwoStepPolicy() {
+  const me = useSession();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const { data, setData, reload } = useApi<Policy>("/api/auth/2fa/policy");
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const toggle = async (role: Role, on: boolean) => {
+    if (!data) return;
+    const roles = on ? [...data.roles, role] : data.roles.filter((r) => r !== role);
+    setData({ ...data, roles });
+    setBusy(role);
+    try {
+      setData(await api<Policy>("/api/auth/2fa/policy", { method: "PUT", body: { roles } }));
+    } catch (e) {
+      toast((e as Error).message, "error");
+      reload();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const reset = async (p: Policy["people"][number]) => {
+    const ok = await confirm({
+      title: `Reset two-step sign-in for ${p.name}?`,
+      message: "Use this when they lost their phone. They're signed out everywhere and set it up again with a new phone.",
+      confirmText: "Reset",
+      danger: true,
+    });
+    if (!ok) return;
+    setBusy(p._id);
+    try {
+      await api(`/api/users/${p._id}/two-factor`, { method: "DELETE" });
+      toast(`Reset for ${p.name}`);
+      reload();
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <>
+      <SectionTitle>Two-step sign-in</SectionTitle>
+      {!data ? (
+        <ListSkeleton rows={3} />
+      ) : (
+        <>
+          <Card className="divide-y divide-slate-100">
+            <div className="px-4 py-3">
+              <p className="font-medium text-slate-900">Required for</p>
+              <p className="text-xs text-slate-500">Anyone in these roles who hasn&apos;t set it up is asked to at their next sign-in.</p>
+            </div>
+            {ALL_ROLES.map((r) => (
+              <label key={r} className="flex items-center gap-3 px-4 py-3">
+                <span className="flex-1 text-sm font-medium text-slate-700">{ROLE_LABEL[r]}</span>
+                <Switch checked={data.roles.includes(r)} onChange={(v) => busy !== r && toggle(r, v)} label={`Require two-step sign-in for ${ROLE_LABEL[r]}`} />
+              </label>
+            ))}
+          </Card>
+          <Card className="mt-3 divide-y divide-slate-100">
+            {data.people.map((p) => (
+              <div key={p._id} className="flex items-center gap-3 px-4 py-3">
+                <Avatar name={p.name} className="size-9 text-xs" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium text-slate-900">{p.name}</p>
+                  <p className="text-xs text-slate-500">{ROLE_LABEL[p.role]}</p>
+                </div>
+                {p.enabled ? (
+                  <Badge tone="green">On</Badge>
+                ) : data.roles.includes(p.role) ? (
+                  <Badge tone="amber">Set up at next sign-in</Badge>
+                ) : (
+                  <Badge>Off</Badge>
+                )}
+                {/* your own is managed from My profile */}
+                {p.enabled && p._id !== me.id && (
+                  <Button size="sm" variant="outline" icon={<KeyRound className="size-4" />} loading={busy === p._id} onClick={() => reset(p)} aria-label={`Reset for ${p.name}`}>
+                    <span className="max-sm:hidden">Reset</span>
+                  </Button>
+                )}
+              </div>
+            ))}
+          </Card>
+        </>
+      )}
+    </>
   );
 }

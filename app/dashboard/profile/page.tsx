@@ -7,6 +7,7 @@ import { useToast } from "@/app/components/overlays";
 import { Avatar, Badge, Button, Card, Field, Input, Page, SectionTitle } from "@/app/components/ui";
 import { api } from "@/app/lib/api";
 import Devices from "@/app/components/Devices";
+import { TwoFactorCard } from "@/app/components/TwoFactor";
 import { ROLE_DESCRIPTION, ROLE_LABEL } from "@/app/lib/roles";
 
 export default function ProfilePage() {
@@ -94,6 +95,8 @@ export default function ProfilePage() {
           Change password
         </Button>
       </Card>
+
+      <TwoFactorCard />
 
       <Devices key={devicesKey} />
     </Page>

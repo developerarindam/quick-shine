@@ -20,6 +20,8 @@ export interface IUser extends Document {
   status: "Active" | "Inactive";
   pay?: { type: "daily" | "hourly" | "monthly"; rate: number };
   tokenVersion: number;
+  twoFactorEnabled: boolean;
+  twoFactor?: { secret?: string; pendingSecret?: string; backupCodes: string[]; lastStep?: number; enabledAt?: Date };
   createdAt: Date;
   updatedAt: Date;
 
@@ -80,6 +82,25 @@ const UserSchema = new Schema<IUser>(
     tokenVersion: {
       type: Number,
       default: 0,
+    },
+
+    // Two-step sign-in with an authenticator app
+    twoFactorEnabled: {
+      type: Boolean,
+      default: false,
+    },
+    twoFactor: {
+      type: new Schema(
+        {
+          secret: String, // base32, shared with the authenticator app
+          pendingSecret: String, // while setting up, before the first code is confirmed
+          backupCodes: { type: [String], default: [] }, // sha256 of the unused one-time codes
+          lastStep: Number, // last 30-second window used — a code can't be used twice
+          enabledAt: Date,
+        },
+        { _id: false }
+      ),
+      select: false, // 🔐 never returned by default
     },
   },
   {

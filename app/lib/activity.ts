@@ -3,7 +3,8 @@
 import ActivityLog from "@/app/models/ActivityLog";
 import type { SessionUser } from "@/app/lib/roles";
 
-const SECRET = /pass(word)?|token|secret/i;
+// passwords, tokens, 2-step secrets and codes never go into the log
+const SECRET = /pass(word)?|token|secret|^code$|backup|challenge|qr/i;
 const MAX_JSON = 3000;
 
 export function areaOf(path: string) {
