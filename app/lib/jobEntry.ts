@@ -1,6 +1,7 @@
 // Server-side validation shared by job create / edit / payment routes.
 import { Types } from "mongoose";
 import User from "@/app/models/User";
+import { getSetting, setSetting } from "@/app/models/Setting";
 import { allowed, can, type SessionUser } from "@/app/lib/roles";
 
 /** A validation problem to show the user (returned as HTTP 400). */
@@ -49,17 +50,33 @@ export async function collectorId(value: unknown, user: SessionUser): Promise<st
 }
 
 // ── Online payments all land in one account ──
-// Every UPI / online payment is credited to this person, whoever records it.
+// Every UPI / online payment is credited to this person, whoever records it. The Super Admin
+// picks the person (Settings → "onlinePayee", by account id — so editing their email or name
+// can't break it). Older setups without that setting fall back to ONLINE_PAYEE_EMAIL.
+const PAYEE_SETTING = "onlinePayee";
 const ONLINE_PAYEE_EMAIL = (process.env.ONLINE_PAYEE_EMAIL || "chandanalltime4u@gmail.com").toLowerCase();
 let payeeCache: { value: { _id: string; name: string } | null; expires: number } | null = null;
 
-/** The team member whose account receives online payments (null if no such active user). */
+/** The team member whose account receives online payments (null if none is set / active). */
 export async function onlinePayee(): Promise<{ _id: string; name: string } | null> {
   if (payeeCache && payeeCache.expires > Date.now()) return payeeCache.value;
-  const u = await User.findOne({ email: ONLINE_PAYEE_EMAIL, status: "Active" }).select("name").lean();
+  const chosen = await getSetting<string>(PAYEE_SETTING);
+  const u =
+    (chosen && Types.ObjectId.isValid(chosen) ? await User.findOne({ _id: chosen, status: "Active" }).select("name").lean() : null) ||
+    (await User.findOne({ email: ONLINE_PAYEE_EMAIL, status: "Active" }).select("name").lean());
   const value = u ? { _id: String(u._id), name: u.name } : null;
   payeeCache = { value, expires: Date.now() + 60_000 };
   return value;
+}
+
+/** Super Admin: whose account online payments go to from now on. */
+export async function setOnlinePayee(userId: string) {
+  if (!Types.ObjectId.isValid(userId) || !(await User.exists({ _id: userId, status: "Active" }))) {
+    throw new InputError("Pick an active team member");
+  }
+  await setSetting(PAYEE_SETTING, userId);
+  payeeCache = null;
+  return onlinePayee();
 }
 
 /** Who a payment is credited to: online → the online payee; cash → whoever collected it. */

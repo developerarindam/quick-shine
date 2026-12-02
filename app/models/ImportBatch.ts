@@ -15,6 +15,10 @@ const ImportBatchSchema = new mongoose.Schema(
     online: Number,
     from: String, // first date in the sheet (yyyy-mm-dd)
     to: String,
+    day: String, // one-day upload: the day it keeps in sync
+    // jobs from an earlier upload of the same day that this one replaced — put back on undo
+    replaced: { type: [mongoose.Schema.Types.Mixed], default: undefined },
+    replacedCount: Number,
     undoneAt: Date,
   },
   { timestamps: true }

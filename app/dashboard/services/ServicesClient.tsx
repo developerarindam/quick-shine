@@ -27,6 +27,7 @@ import {
 import { api, useApi } from "@/app/lib/api";
 import { inr } from "@/app/lib/format";
 import type { InventoryItem, Service } from "@/app/lib/types";
+import { CODE_MAX, codeProblem, normalizeCode, suggestCode } from "@/app/lib/serviceCode";
 
 type Category = Service["category"];
 const CATEGORIES: { value: Category; label: string }[] = [
@@ -51,6 +52,13 @@ export default function ServicesClient() {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(EMPTY);
   const [saving, setSaving] = useState(false);
+  // while the code hasn't been typed by hand, it follows the name (Chain Clean & Lube → CCL)
+  const [codeTouched, setCodeTouched] = useState(false);
+  const takenCodes = useMemo(
+    () => (data || []).filter((s) => s._id !== editing?._id && s.code).map((s) => s.code!) ,
+    [data, editing]
+  );
+  const codeError = form.code || codeTouched ? codeProblem(form.code, takenCodes) : null;
 
   const visible = useMemo(
     () =>
@@ -77,12 +85,17 @@ export default function ServicesClient() {
           }
         : EMPTY
     );
+    // an existing code stays as it is; a service without one gets a suggestion from its name
+    setCodeTouched(!!s?.code);
+    if (s && !s.code) setForm((f) => ({ ...f, code: suggestCode(s.name, takenCodes.filter(Boolean)) }));
     setOpen(true);
   };
 
   const save = async () => {
     if (!form.name.trim()) return toast("Service name is required", "error");
     if (form.price === "") return toast("Enter a price", "error");
+    const problem = codeProblem(form.code, takenCodes);
+    if (problem) return toast(problem, "error");
     setSaving(true);
     try {
       await api(editing ? `/api/services/${editing._id}` : "/api/services", {
@@ -212,15 +225,30 @@ export default function ServicesClient() {
       >
         <div className="space-y-4">
           <Field label="Name">
-            <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Foam Wash" autoFocus={!editing} />
+            <Input
+              value={form.name}
+              onChange={(e) =>
+                setForm({ ...form, name: e.target.value, code: codeTouched ? form.code : suggestCode(e.target.value, takenCodes) })
+              }
+              placeholder="e.g. Chain Clean & Lube"
+              autoFocus={!editing}
+            />
           </Field>
-          <Field label="Short code" hint="Used in your Excel sheets, e.g. FW, CCL — the importer matches on it">
+          <Field
+            label="Short code"
+            error={codeError || undefined}
+            hint={`Unique, up to ${CODE_MAX} letters / numbers — like CCL for Chain Clean & Lube. Used in sheets and the importer.`}
+          >
             <Input
               value={form.code}
-              onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase().replace(/\s/g, "") })}
-              placeholder="e.g. FW"
-              maxLength={8}
+              onChange={(e) => {
+                setCodeTouched(true);
+                setForm({ ...form, code: normalizeCode(e.target.value).slice(0, CODE_MAX) });
+              }}
+              placeholder="e.g. CCL"
+              maxLength={CODE_MAX}
               autoCapitalize="characters"
+              className={cn("font-mono font-bold tracking-wider", codeError && "border-red-300")}
             />
           </Field>
           <div className="grid grid-cols-2 gap-3">

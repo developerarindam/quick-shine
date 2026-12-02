@@ -26,7 +26,8 @@ const ServiceSchema = new mongoose.Schema(
       default: "basic",
     },
 
-    // Short code used in sheets, e.g. FW, CCL (matched when importing old data)
+    // Short code, e.g. FW, CCL — every service has its own (checked by the API, unique index
+    // below). Used in sheets and the importer.
     code: {
       type: String,
       trim: true,
@@ -68,6 +69,9 @@ const ServiceSchema = new mongoose.Schema(
 
 // Index for faster filtering
 ServiceSchema.index({ isActive: 1, category: 1 });
+
+// no two services may share a code (services without one don't count)
+ServiceSchema.index({ code: 1 }, { unique: true, partialFilterExpression: { code: { $type: "string" } } });
 
 export default mongoose.models.Service ||
   mongoose.model("Service", ServiceSchema);

@@ -28,7 +28,7 @@ export default function MorePage() {
     { href: "/dashboard/users", icon: Users, label: "Team", sub: "Staff accounts and roles", show: can.manageUsers(user.role), color: "bg-emerald-100 text-emerald-700" },
     { href: "/dashboard/permissions", icon: ShieldCheck, label: "Permissions", sub: "What Admins and Staff may do", show: can.manageUsers(user.role), color: "bg-rose-100 text-rose-700" },
     { href: "/dashboard/activity", icon: History, label: "Activity log", sub: "Who did what, and when", show: can.manageUsers(user.role), color: "bg-indigo-100 text-indigo-700" },
-    { href: "/dashboard/import", icon: FileSpreadsheet, label: "Import old data", sub: "Upload previous months from Excel", show: can.editHistory(user.role), color: "bg-slate-100 text-slate-700" },
+    { href: "/dashboard/import", icon: FileSpreadsheet, label: "Import from Excel", sub: "Upload a day's vehicle sheet, or older months", show: can.editHistory(user.role), color: "bg-slate-100 text-slate-700" },
   ].filter((i) => i.show);
 
   return (

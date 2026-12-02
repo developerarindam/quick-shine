@@ -1,6 +1,8 @@
 import Service from "@/app/models/Service";
 import ServiceEntry from "@/app/models/ServiceEntry";
 import { fail, ok, withAuth } from "@/app/lib/auth";
+import { codeProblem, normalizeCode } from "@/app/lib/serviceCode";
+import { codesInUse } from "@/app/lib/catalog";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -16,6 +18,13 @@ export const PUT = withAuth<Ctx>("manageServices", async (req, { params }) => {
 
   const service = await Service.findById(id);
   if (!service) return fail("Service not found", 404);
+
+  // a code can be changed but never removed or shared
+  if (body.code !== undefined || !service.code) {
+    body.code = normalizeCode(body.code ?? service.code);
+    const problem = codeProblem(body.code, await codesInUse(id));
+    if (problem) return fail(problem);
+  }
 
   for (const key of FIELDS) {
     if (body[key] === undefined) continue;

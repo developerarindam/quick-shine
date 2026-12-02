@@ -116,6 +116,8 @@ function describe(e: Entry): string {
       return "Removed a team member";
     case "DELETE /api/auth/sessions":
       return d.others ? "Signed out all other devices" : "Signed out one device";
+    case "PUT /api/settings":
+      return `Online payments now go to ${(r as { onlinePayee?: { name?: string } }).onlinePayee?.name || "another account"}`;
     case "PUT /api/profile":
       return d.newPassword ? "Changed own password" : "Updated own profile";
     case "PUT /api/permissions":

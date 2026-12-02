@@ -4,9 +4,9 @@ import { useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, ClipboardPaste, FileSpreadsheet, Plus, Undo2, Upload, XCircle } from "lucide-react";
 import { useSession } from "@/app/components/AppShell";
 import { useConfirm, useToast } from "@/app/components/overlays";
-import { Badge, Button, Card, Field, Input, Page, SectionTitle, Select, Switch, Textarea, cn } from "@/app/components/ui";
+import { Badge, Button, Card, Field, Input, Page, SectionTitle, Segmented, Select, Switch, Textarea, cn } from "@/app/components/ui";
 import { api, useApi } from "@/app/lib/api";
-import { fmtDate, fmtWhen, inr } from "@/app/lib/format";
+import { fmtDate, fmtWhen, inr, toDateInput } from "@/app/lib/format";
 import {
   FIELDS,
   distance,
@@ -16,8 +16,8 @@ import {
   parseAmount,
   parseDate,
   parseDelimited,
+  parseServices,
   readFile,
-  splitCodes,
   text,
   type FieldKey,
   type Grid,
@@ -27,10 +27,37 @@ import type { Service, TeamMember } from "@/app/lib/types";
 // what a "Collected by" / "Done by" value means
 type PersonChoice = { kind: "user"; id: string } | { kind: "online" } | { kind: "pending" } | { kind: "free" } | { kind: "none" };
 type DryRun = {
-  summary: { rows: number; ready: number; errors: number; duplicatesSkipped: number; cash: number; online: number; newBikes: number; imported?: number };
+  summary: {
+    rows: number;
+    ready: number;
+    errors: number;
+    duplicatesSkipped: number;
+    cash: number;
+    online: number;
+    newBikes: number;
+    imported?: number;
+    replacing?: { jobs: number; cash: number; online: number };
+  };
   issues: { line: number; level: "error" | "warning"; message: string }[];
 };
-type Batch = { _id: string; fileName?: string; jobs: number; bikesCreated: number; cash: number; online: number; from?: string; to?: string; createdAt: string; undoneAt?: string; by?: { name: string } };
+type Batch = {
+  _id: string;
+  fileName?: string;
+  jobs: number;
+  bikesCreated: number;
+  cash: number;
+  online: number;
+  from?: string;
+  to?: string;
+  day?: string;
+  replacedCount?: number;
+  createdAt: string;
+  undoneAt?: string;
+  by?: { name: string };
+};
+
+// "Pawan & Chandan", "Pawan, Chandan", "Pawan and Chandan" → each person
+const splitPeople = (v: string) => v.split(/\s*(?:&|,|\+|\band\b)\s*/i).map((x) => x.trim()).filter(Boolean);
 
 const decode = (v: string): PersonChoice => (v.startsWith("user:") ? { kind: "user", id: v.slice(5) } : ({ kind: v } as PersonChoice));
 
@@ -41,6 +68,12 @@ export default function ImportClient() {
   const services = useApi<Service[]>("/api/services?all=1");
   const team = useApi<TeamMember[]>("/api/users?lite=1");
   const batches = useApi<Batch[]>("/api/import/jobs");
+
+  // ── 0. one day (pick the date, the sheet has none) or many days (the sheet has a Date column) ──
+  const [mode, setMode] = useState<"day" | "range">("day");
+  const [day, setDay] = useState(() => toDateInput(new Date()));
+  // one day: replace that day's earlier sheet upload, so the day always matches the latest sheet
+  const [sync, setSync] = useState(true);
 
   // ── 1. source ──
   const [fileName, setFileName] = useState("");
@@ -107,7 +140,7 @@ export default function ImportClient() {
 
     // service codes → services (saved code, then initials, then name)
     const codes = new Set<string>();
-    for (const r of data) if (cols.services !== undefined) splitCodes(r[cols.services] ?? null).forEach((c) => codes.add(c));
+    for (const r of data) if (cols.services !== undefined) parseServices(r[cols.services] ?? null).codes.forEach((c) => codes.add(c));
     const all = services.data || [];
     const cm: Record<string, string> = {};
     const g = new Set<string>();
@@ -126,7 +159,8 @@ export default function ImportClient() {
 
     // people values → team members / meanings
     const guess = (raw: string, forDone: boolean): string => {
-      const v = raw.trim().toLowerCase();
+      // "Pawan & Chandan" → Pawan does it (both are noted on the job)
+      const v = (forDone ? splitPeople(raw)[0] || "" : raw).trim().toLowerCase();
       if (!v) return "none";
       if (!forDone) {
         if (/^online|upi|gpay|phonepe/.test(v)) return "online";
@@ -171,7 +205,10 @@ export default function ImportClient() {
   // unique codes and people values in the sheet
   const codeCounts = useMemo(() => {
     const m = new Map<string, number>();
-    for (const { cells } of body) splitCodes(col("services", cells)).forEach((c) => m.set(c, (m.get(c) || 0) + 1));
+    for (const { cells } of body) {
+      const { codes, count } = parseServices(col("services", cells));
+      codes.forEach((c) => m.set(c, (m.get(c) || 0) + count));
+    }
     return [...m.entries()].sort((a, b) => b[1] - a[1]);
   }, [body, columns]); // eslint-disable-line react-hooks/exhaustive-deps
   const valuesOf = (key: FieldKey) => {
@@ -192,39 +229,58 @@ export default function ImportClient() {
   );
 
   // rows in the shape the server expects
+  // a row like "FWX4 ₹400" is 4 vehicles: 4 jobs sharing the amount
+  const split = (amount: number, count: number, i: number) => {
+    const each = Math.floor((amount / count) * 100) / 100;
+    return i === count - 1 ? Math.round((amount - each * (count - 1)) * 100) / 100 : each;
+  };
   const buildRows = () =>
-    body.map(({ cells, line }) => {
+    body.flatMap(({ cells, line }) => {
       const who = decode(peopleMap[text(col("collectedBy", cells))] || "none");
-      const done = decode(doneMap[text(col("doneBy", cells))] || "none");
+      const doneText = text(col("doneBy", cells));
+      const done = decode(doneMap[doneText] || "none");
       const unpaid = who.kind === "pending";
       const remarks = text(col("remarks", cells));
-      return {
+      const team = splitPeople(doneText);
+      const { codes, count } = parseServices(col("services", cells));
+      const cash = unpaid ? 0 : parseAmount(col("cash", cells));
+      const online = unpaid ? 0 : parseAmount(col("online", cells));
+      return Array.from({ length: count }, (_, i) => ({
         line,
-        date: parseDate(col("date", cells)) || "",
+        date: mode === "day" ? day : parseDate(col("date", cells)) || "",
         bikeNumber: text(col("bikeNumber", cells)),
-        serviceIds: splitCodes(col("services", cells)).map((c) => codeMap[c]).filter(Boolean) as string[],
-        missingCodes: splitCodes(col("services", cells)).filter((c) => !codeMap[c]),
-        cash: unpaid ? 0 : parseAmount(col("cash", cells)),
-        online: unpaid ? 0 : parseAmount(col("online", cells)),
+        serviceIds: codes.map((c) => codeMap[c]).filter(Boolean) as string[],
+        missingCodes: codes.filter((c) => !codeMap[c]),
+        cash: split(cash, count, i),
+        online: split(online, count, i),
         collectorId: who.kind === "user" ? who.id : null,
         assignedTo: done.kind === "user" ? done.id : null,
         free: who.kind === "free",
-        notes: remarks || undefined,
-      };
+        notes:
+          [team.length > 1 ? `Done by: ${team.join(", ")}` : null, remarks || null, count > 1 ? `${i + 1} of ${count} vehicles` : null]
+            .filter(Boolean)
+            .join(" · ") || undefined,
+      }));
     });
 
   const unmappedCodes = codeCounts.filter(([c]) => !codeMap[c]);
-  const missingRequired = FIELDS.filter((f) => f.required && columns[f.key] === undefined);
+  // one day: the date comes from the picker, so the sheet needs no Date column
+  const missingRequired = FIELDS.filter((f) => f.required && columns[f.key] === undefined && !(mode === "day" && f.key === "date"));
+  const rowCount = useMemo(() => body.reduce((n, { cells }) => n + parseServices(col("services", cells)).count, 0), [body, columns]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const run = async (dryRun: boolean) => {
     if (missingRequired.length) return toast(`Choose the column for: ${missingRequired.map((f) => f.label).join(", ")}`, "error");
     if (unmappedCodes.length) return toast(`Match these service codes first: ${unmappedCodes.map(([c]) => c).join(", ")}`, "error");
     if (guessed.size) return toast(`Confirm the guessed matches (tap "check ✓"): ${[...guessed].join(", ")}`, "error");
+    if (mode === "day" && !day) return toast("Pick the day this sheet is for", "error");
     if (!dryRun) {
+      const replacing = preview?.summary.replacing?.jobs || 0;
       const ok = await confirm({
-        title: `Import ${preview?.summary.ready ?? ""} jobs?`,
-        message: "They'll appear on their real dates in jobs, bikes and reports. You can undo the whole import afterwards.",
-        confirmText: "Import",
+        title: `Import ${preview?.summary.ready ?? ""} jobs${mode === "day" ? ` for ${fmtDate(`${day}T00:00:00`)}` : ""}?`,
+        message: replacing
+          ? `This replaces the ${replacing} jobs from the earlier upload of this day. Jobs entered in the app stay. You can undo it — the earlier upload comes back.`
+          : "They'll appear on their real dates in jobs, bikes and reports. You can undo the whole import afterwards.",
+        confirmText: replacing ? "Replace & import" : "Import",
       });
       if (!ok) return;
     }
@@ -238,7 +294,10 @@ export default function ImportClient() {
         }
       }
       const rows = buildRows().map(({ missingCodes: _m, ...r }) => r); // eslint-disable-line @typescript-eslint/no-unused-vars
-      const res = await api<DryRun>("/api/import/jobs", { method: "POST", body: { rows, dryRun, fileName, skipDuplicates } });
+      const res = await api<DryRun>("/api/import/jobs", {
+        method: "POST",
+        body: { rows, dryRun, fileName, skipDuplicates, ...(mode === "day" && sync ? { replaceDay: day } : {}) },
+      });
       setPreview(res);
       if (!dryRun) {
         toast(`Imported ${res.summary.imported} jobs`);
@@ -272,8 +331,8 @@ export default function ImportClient() {
     const ok = await confirm({ title: `Undo this import?`, message: `Removes its ${b.jobs} jobs (and bikes it created that have no other jobs).`, confirmText: "Undo import", danger: true });
     if (!ok) return;
     try {
-      const r = await api<{ jobsRemoved: number; bikesRemoved: number }>(`/api/import/${b._id}`, { method: "DELETE" });
-      toast(`Removed ${r.jobsRemoved} jobs and ${r.bikesRemoved} bikes`);
+      const r = await api<{ jobsRemoved: number; bikesRemoved: number; jobsRestored?: number }>(`/api/import/${b._id}`, { method: "DELETE" });
+      toast(`Removed ${r.jobsRemoved} jobs and ${r.bikesRemoved} bikes${r.jobsRestored ? ` · put back ${r.jobsRestored} from the earlier upload` : ""}`);
       batches.reload();
     } catch (e) {
       toast((e as Error).message, "error");
@@ -302,10 +361,50 @@ export default function ImportClient() {
   const errorLines = new Set((preview?.issues || []).filter((i) => i.level === "error").map((i) => i.line));
 
   return (
-    <Page title="Import old data" subtitle="Bring previous months' jobs in from Excel" back="/dashboard/more">
+    <Page title="Import from Excel" subtitle="Upload a day's vehicle sheet, or older months" back="/dashboard/more">
       {/* 1. Source */}
       <SectionTitle>1 · Your sheet</SectionTitle>
       <Card className="space-y-3 p-4">
+        <Segmented
+          value={mode}
+          onChange={(v) => {
+            setMode(v);
+            setPreview(null);
+          }}
+          options={[
+            { value: "day", label: "One day" },
+            { value: "range", label: "Many days (Date column)" },
+          ]}
+        />
+        {mode === "day" && (
+          <div className="grid gap-3 sm:grid-cols-[200px_1fr] sm:items-end">
+            <Field label="Day this sheet is for">
+              <Input
+                type="date"
+                value={day}
+                max={toDateInput(new Date())}
+                onChange={(e) => {
+                  setDay(e.target.value);
+                  setPreview(null);
+                }}
+              />
+            </Field>
+            <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2.5">
+              <div>
+                <p className="text-sm font-medium text-slate-800">Keep this day in sync with the sheet</p>
+                <p className="text-xs text-slate-500">Replaces the day&apos;s earlier sheet upload. Jobs entered in the app stay.</p>
+              </div>
+              <Switch
+                checked={sync}
+                onChange={(v) => {
+                  setSync(v);
+                  setPreview(null);
+                }}
+                label="Keep this day in sync"
+              />
+            </div>
+          </div>
+        )}
         <label className="flex cursor-pointer flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-brand-200 bg-brand-50/50 px-4 py-6 text-center">
           <FileSpreadsheet className="size-8 text-brand-600" />
           <span className="font-semibold text-slate-800">{fileName || "Choose Excel (.xlsx) or CSV file"}</span>
@@ -338,7 +437,8 @@ export default function ImportClient() {
         )}
         {body.length > 0 && (
           <p className="text-sm text-slate-600">
-            Found <b>{body.length}</b> rows · sheet totals: cash <b>{inr(sheetTotals.cash)}</b>, online <b>{inr(sheetTotals.online)}</b>
+            Found <b>{body.length}</b> rows{rowCount !== body.length ? ` (${rowCount} vehicles)` : ""} · sheet totals: cash <b>{inr(sheetTotals.cash)}</b>, online{" "}
+            <b>{inr(sheetTotals.online)}</b>
           </p>
         )}
       </Card>
@@ -348,7 +448,7 @@ export default function ImportClient() {
           {/* 2. Columns */}
           <SectionTitle>2 · Columns</SectionTitle>
           <Card className="grid gap-3 p-4 sm:grid-cols-2">
-            {FIELDS.map((f) => (
+            {FIELDS.filter((f) => !(mode === "day" && f.key === "date")).map((f) => (
               <Field key={f.key} label={`${f.label}${f.required ? " *" : ""}`}>
                 <Select
                   value={columns[f.key] ?? ""}
@@ -445,7 +545,8 @@ export default function ImportClient() {
             ))}
           </Card>
           <p className="mt-2 px-1 text-xs text-slate-500">
-            When a row has several services (e.g. FW+CCL), its total is split between them by their list prices. Matches are remembered for next time.
+            When a row has several services (e.g. FW+CCL), combo prices apply as in New job, and the total is split between them. &quot;FWX4&quot; means 4
+            vehicles: 4 jobs sharing the amount. Matches are remembered for next time.
           </p>
 
           {/* 4. People */}
@@ -496,7 +597,7 @@ export default function ImportClient() {
               <Switch checked={skipDuplicates} onChange={(v) => { setSkipDuplicates(v); setPreview(null); }} label="Skip duplicates" />
             </div>
             <Button variant="secondary" size="lg" className="w-full" loading={busy === "check"} onClick={() => run(true)}>
-              Check {body.length} rows
+              Check {rowCount} vehicles{mode === "day" && day ? ` for ${fmtDate(`${day}T00:00:00`)}` : ""}
             </Button>
 
             {preview && (
@@ -518,6 +619,12 @@ export default function ImportClient() {
                 <p className="text-sm text-slate-600">
                   Will add cash <b>{inr(preview.summary.cash)}</b> + online <b>{inr(preview.summary.online)}</b> · {preview.summary.newBikes} new bike(s)
                 </p>
+                {!!preview.summary.replacing?.jobs && (
+                  <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                    Replaces the earlier upload of this day: <b>{preview.summary.replacing.jobs} jobs</b> (cash {inr(preview.summary.replacing.cash)}, online{" "}
+                    {inr(preview.summary.replacing.online)}). Undo brings them back.
+                  </p>
+                )}
                 {preview.issues.length > 0 && (
                   <div className="max-h-64 space-y-1 overflow-y-auto rounded-xl border border-slate-100 p-2">
                     {preview.issues.map((i, k) => {
@@ -562,7 +669,11 @@ export default function ImportClient() {
                     {b.fileName || "Sheet"} · {b.jobs} jobs
                   </p>
                   <p className="truncate text-xs text-slate-500">
-                    {b.from && b.to ? `${fmtDate(`${b.from}T00:00:00`)} – ${fmtDate(`${b.to}T00:00:00`)} · ` : ""}
+                    {b.day
+                      ? `${fmtDate(`${b.day}T00:00:00`)}${b.replacedCount ? ` · replaced ${b.replacedCount} earlier` : ""} · `
+                      : b.from && b.to
+                        ? `${fmtDate(`${b.from}T00:00:00`)} – ${fmtDate(`${b.to}T00:00:00`)} · `
+                        : ""}
                     cash {inr(b.cash)} · online {inr(b.online)} · {fmtWhen(b.createdAt)}
                   </p>
                 </div>

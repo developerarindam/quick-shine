@@ -1,10 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { KeyRound, RotateCcw, ShieldCheck } from "lucide-react";
+import { KeyRound, RotateCcw, ShieldCheck, Smartphone } from "lucide-react";
 import { useSession } from "@/app/components/AppShell";
 import { useConfirm, useToast } from "@/app/components/overlays";
-import { Avatar, Badge, Button, Card, ErrorState, ListSkeleton, Page, SectionTitle, Switch, cn } from "@/app/components/ui";
+import { Avatar, Badge, Button, Card, ErrorState, ListSkeleton, Page, SectionTitle, Select, Switch, cn } from "@/app/components/ui";
 import { api, useApi } from "@/app/lib/api";
 import { PERMISSIONS, ROLES as ALL_ROLES, ROLE_LABEL, type PermKey, type PermMatrix, type PermRole, type Role } from "@/app/lib/roles";
 
@@ -97,6 +97,8 @@ export default function PermissionsClient() {
           ))}
         </Card>
       )}
+
+      <OnlinePayeeSetting />
 
       <TwoStepPolicy />
     </Page>
@@ -197,3 +199,57 @@ function TwoStepPolicy() {
     </>
   );
 }
+
+/* ───────────── Whose account online payments go to ───────────── */
+
+function OnlinePayeeSetting() {
+  const toast = useToast();
+  const settings = useApi<{ onlinePayee: { _id: string; name: string } | null }>("/api/settings");
+  const team = useApi<{ _id: string; name: string; role: Role }[]>("/api/users?lite=1");
+  const [saving, setSaving] = useState(false);
+  const current = settings.data?.onlinePayee;
+
+  const change = async (id: string) => {
+    setSaving(true);
+    try {
+      settings.setData(await api<{ onlinePayee: { _id: string; name: string } | null }>("/api/settings", { method: "PUT", body: { onlinePayeeId: id } }));
+      toast("Online payments will go to the new account");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <SectionTitle>Online payments</SectionTitle>
+      <Card className="space-y-3 p-4">
+        <div className="flex items-start gap-3">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-700">
+            <Smartphone className="size-[18px]" />
+          </span>
+          <p className="text-sm text-slate-600">
+            Every UPI / online payment — and every online expense — is booked to this person&apos;s account, whoever enters it. Changing someone&apos;s
+            name or email doesn&apos;t affect this.
+          </p>
+        </div>
+        {settings.data && !current && (
+          <p className="rounded-xl bg-red-50 px-3 py-2 text-sm font-medium text-red-700">
+            No account is set — online payments go to whoever enters them. Pick one below.
+          </p>
+        )}
+        <Select value={current?._id || ""} disabled={saving || !team.data} onChange={(e) => e.target.value && change(e.target.value)} aria-label="Online payments go to">
+          {!current && <option value="">Choose a person…</option>}
+          {(team.data || []).map((u) => (
+            <option key={u._id} value={u._id}>
+              {u.name} · {ROLE_LABEL[u.role]}
+            </option>
+          ))}
+        </Select>
+        <p className="text-xs text-slate-500">Applies to payments entered from now on — earlier ones stay with whoever received them.</p>
+      </Card>
+    </>
+  );
+}
+

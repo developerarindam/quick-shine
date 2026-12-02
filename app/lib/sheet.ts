@@ -51,11 +51,11 @@ export function parseDelimited(text: string): Grid {
 
 export const text = (c: Cell) => (c === null || c === undefined ? "" : c instanceof Date ? c.toISOString() : String(c).trim());
 
-/** The header row: the first row with a date-like and a vehicle-like column. */
+/** The header row: the first row with a vehicle-like column and a date- or service-like one. */
 export function findHeaderRow(rows: Grid) {
   for (let i = 0; i < Math.min(rows.length, 30); i++) {
     const cells = rows[i].map((c) => text(c).toLowerCase());
-    if (cells.some((c) => /date/.test(c)) && cells.some((c) => /vehicle|bike|reg|number|no\b/.test(c))) return i;
+    if (cells.some((c) => /vehicle|bike|reg|number|no\b/.test(c)) && cells.some((c) => /date|service|work|package/.test(c))) return i;
   }
   return 0;
 }
@@ -124,6 +124,17 @@ export function parseAmount(c: Cell): number {
   if (typeof c === "number") return c;
   const n = Number(text(c).replace(/[₹,\s]/g, ""));
   return Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * A services cell that stands for several vehicles: "FWX4", "FW x 4", "FW×4" → codes FW, 4 vehicles.
+ * Anything else is one vehicle.
+ */
+export function parseServices(c: Cell): { codes: string[]; count: number } {
+  const raw = text(c);
+  const m = raw.match(/^(.*?[A-Za-z])\s*[xX×*]\s*(\d{1,2})$/);
+  const count = m ? Math.max(1, Number(m[2])) : 1;
+  return { codes: splitCodes(m ? m[1] : raw), count };
 }
 
 export function splitCodes(c: Cell): string[] {
