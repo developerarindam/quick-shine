@@ -2,7 +2,8 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { Check, History, Keyboard, Phone, Plus, Sparkles, UserPlus, X } from "lucide-react";
+import { Check, History, Keyboard, Phone, Plus, ScanLine, Sparkles, UserPlus, X } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useLowStock, useSession } from "@/app/components/AppShell";
 import { useToast } from "@/app/components/overlays";
 import {
@@ -33,6 +34,9 @@ const CATEGORY_LABEL: Record<Service["category"], string> = {
 };
 
 const compact = (s?: string) => (s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+// the plate scanner (and its OCR engine) only load when someone taps Scan
+const PlateScanner = dynamic(() => import("@/app/components/PlateScanner"), { ssr: false });
 
 // suggestions (and the new-customer form) appear only after this many letters / digits
 const MIN_SEARCH = 6;
@@ -118,12 +122,24 @@ function NewJobForm() {
   // looks the number up (after a short pause in typing) and returns the matching bike(s).
   const q = compact(bikeQuery);
   const [search, setSearch] = useState<{ q: string; results?: Bike[]; failed?: boolean }>({ q: "" });
+  // a scanned plate that matches a known bike exactly is picked straight away
+  const [scanOpen, setScanOpen] = useState(false);
+  const scannedRef = useRef("");
   useEffect(() => {
     if (q.length < MIN_SEARCH) return;
     let live = true;
     const timer = setTimeout(() => {
       api<Bike[]>(`/api/bikes/search?vehicleNo=${encodeURIComponent(q)}`)
-        .then((results) => live && setSearch({ q, results }))
+        .then((results) => {
+          if (!live) return;
+          setSearch({ q, results });
+          const exact = scannedRef.current === q && results.find((b) => compact(b.bikeNumber) === q);
+          if (exact) {
+            scannedRef.current = "";
+            setBike(exact);
+            setBikeQuery("");
+          }
+        })
         .catch(() => live && setSearch({ q, failed: true }));
     }, 300);
     return () => {
@@ -393,6 +409,7 @@ function NewJobForm() {
               </Card>
             ) : (
               <Card className="p-3">
+                <div className="flex gap-2">
                 <Input
                   ref={bikeInputRef}
                   value={bikeQuery}
@@ -426,6 +443,18 @@ function NewJobForm() {
                   aria-autocomplete="list"
                   className="h-12 font-mono text-lg font-bold tracking-wider placeholder:font-sans placeholder:text-base placeholder:font-normal placeholder:tracking-normal"
                 />
+                {/* plate scanning is a desktop feature (counter PC with a webcam) */}
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-12 shrink-0 px-3 max-lg:hidden"
+                  onClick={() => setScanOpen(true)}
+                  icon={<ScanLine className="size-5" />}
+                  aria-label="Scan number plate"
+                >
+                  Scan
+                </Button>
+                </div>
                 {!bikeQuery && (
                   <p className="mt-1.5 text-xs text-slate-500">
                     Type at least 6 characters of the number.<span className="max-lg:hidden"> ↑ ↓ to choose, Enter to pick.</span>
@@ -786,6 +815,17 @@ function NewJobForm() {
           </Button>
         </div>
       </div>
+
+      <PlateScanner
+        open={scanOpen}
+        onClose={() => setScanOpen(false)}
+        onResult={(plate) => {
+          scannedRef.current = compact(plate);
+          setBike(null);
+          setBikeQuery(plate);
+          setHi(0);
+        }}
+      />
 
       {/* ─────────── Shortcut help (?) ─────────── */}
       {showKeys && (
