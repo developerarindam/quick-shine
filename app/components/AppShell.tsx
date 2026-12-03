@@ -20,6 +20,7 @@ import {
   Users,
   ShieldCheck,
   History,
+  FileSpreadsheet,
 } from "lucide-react";
 import { allowed, can, ROLE_LABEL, type SessionUser } from "@/app/lib/roles";
 import { useApi } from "@/app/lib/api";
@@ -55,6 +56,7 @@ type NavItem = { name: string; href: string; icon: typeof Home; show?: (u: Sessi
 const SIDEBAR: NavItem[] = [
   { name: "Home", href: "/dashboard", icon: Home },
   { name: "Jobs", href: "/dashboard/service-entry", icon: ClipboardList },
+  { name: "Import from Excel", href: "/dashboard/import", icon: FileSpreadsheet, show: (u) => can.editHistory(u.role) },
   { name: "Bikes & Customers", href: "/dashboard/bikes", icon: Bike },
   { name: "Services", href: "/dashboard/services", icon: Sparkles, show: (u) => allowed(u, "manageServices") },
   { name: "Attendance", href: "/dashboard/attendance", icon: CalendarCheck },
