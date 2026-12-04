@@ -443,16 +443,17 @@ function NewJobForm() {
                   aria-autocomplete="list"
                   className="h-12 font-mono text-lg font-bold tracking-wider placeholder:font-sans placeholder:text-base placeholder:font-normal placeholder:tracking-normal"
                 />
-                {/* plate scanning is a desktop feature (counter PC with a webcam) */}
+                {/* scan the plate with the phone camera or the counter PC's webcam */}
                 <Button
                   type="button"
                   variant="outline"
-                  className="h-12 shrink-0 px-3 max-lg:hidden"
+                  className="h-12 shrink-0 px-3"
                   onClick={() => setScanOpen(true)}
                   icon={<ScanLine className="size-5" />}
                   aria-label="Scan number plate"
+                  title="Scan number plate"
                 >
-                  Scan
+                  <span className="max-sm:hidden">Scan</span>
                 </Button>
                 </div>
                 {!bikeQuery && (

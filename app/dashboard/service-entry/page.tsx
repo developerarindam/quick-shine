@@ -295,17 +295,20 @@ function JobsList() {
                 type="button"
                 role="radio"
                 aria-checked={view === v}
+                aria-label={label}
+                title={label}
                 onClick={() => setView(v)}
                 className={cn(
                   "flex h-9 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold transition",
                   view === v ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"
                 )}
               >
-                <Icon className="size-4" /> {label}
+                <Icon className="size-4" /> <span className="max-sm:hidden">{label}</span>
               </button>
             ))}
           </div>
-          <div className="min-w-0 flex-1 sm:w-56 sm:flex-none">
+          {/* phone: sort gets its own full-width line below the buttons */}
+          <div className="order-last basis-full sm:order-none sm:w-56 sm:flex-none sm:basis-auto">
             <Select value={sort} onChange={(e) => setSort(e.target.value as SortKey)} aria-label="Sort" className="h-11 text-sm">
               {SORTS.map((k) => (
                 <option key={k} value={k}>
@@ -319,8 +322,8 @@ function JobsList() {
             {nFilters > 0 && <span className="rounded-full bg-brand-600 px-1.5 text-xs text-white">{nFilters}</span>}
           </Button>
           {showMoney && (
-            <Button variant="outline" icon={<Download className="size-4" />} loading={exporting} disabled={!rows.length} onClick={doExport}>
-              <span className="max-sm:hidden">Export</span> Excel
+            <Button variant="outline" icon={<Download className="size-4" />} loading={exporting} disabled={!rows.length} onClick={doExport} aria-label="Export Excel" title="Export Excel">
+              <span className="max-sm:hidden">Export Excel</span>
             </Button>
           )}
         </div>
